@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-2 space-y-2.5">
+    <!-- Top Controls -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex items-center gap-1.5">
+        <button id="btnMode2" class="px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer bg-[var(--primary)] text-[var(--primary-foreground)]">
+          Treino 02 (Atual: 3 Bancos)
+        </button>
+        <button id="btnMode3" class="px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer bg-[var(--card)] text-[var(--muted-foreground)] border border-[var(--border)]">
+          Treino 03 (Novo: 5-Fold + Votação)
+        </button>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="btnExamToggle" class="px-2 py-1 rounded text-xs font-medium cursor-pointer bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)]">
+          Exame: Com Nódulo
+        </button>
+        <span class="text-xs text-[var(--muted-foreground)]">Arraste p/ girar 3D</span>
+      </div>
+    </div>
+
+    <!-- 3D Interactive Canvas -->
+    <div class="relative rounded-lg overflow-hidden border border-[var(--card-border)]" style="height: 300px;">
+      <canvas id="scene3d" class="w-full h-full block cursor-grab active:cursor-grabbing"></canvas>
+      <div id="hudTop" class="absolute top-2 left-2.5 px-2 py-1 rounded text-xs font-mono bg-[var(--card)]/90 border border-[var(--border)] text-[var(--foreground)]"></div>
+      <div id="hudBottom" class="absolute bottom-2 right-2.5 px-2.5 py-1 rounded text-xs font-semibold bg-[var(--card)]/90 border border-[var(--border)] text-[var(--foreground)]"></div>
+    </div>
+
+    <!-- Step Explanation Bar -->
+    <div id="caption" class="text-xs text-[var(--muted-foreground)] leading-relaxed px-0.5"></div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('scene3d');
+    const ctx = canvas.getContext('2d');
+    const hudTop = document.getElementById('hudTop');
+    const hudBottom = document.getElementById('hudBottom');
+    const caption = document.getElementById('caption');
+    const btnMode2 = document.getElementById('btnMode2');
+    const btnMode3 = document.getElementById('btnMode3');
+    const btnExamToggle = document.getElementById('btnExamToggle');
+
+    let mode = 'treino2'; // 'treino2' | 'treino3'
+    let examHasNodule = true;
+    let rotY = -0.22;
+    let rotX = 0.24;
+    let dragging = false;
+    let lastX = 0, lastY = 0;
+    let t = 0;
+    let activeFold = 0;
+    let foldTimer = 0;
+
+    function getThemeColors() {
+      const s = getComputedStyle(document.documentElement);
+      const isLight = document.documentElement.classList.contains('light');
+      return {
+        bg: isLight ? '#f8fafc' : '#0b1120',
+        grid: isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.12)',
+        text: isLight ? '#0f172a' : '#e2e8f0',
+        muted: isLight ? '#475569' : '#94a3b8',
+        lidc: '#3b82f6',
+        normal: '#10b981',
+        val: '#f59e0b',
+        yolo: '#8b5cf6',
+        confirm: '#22c55e',
+        reject: '#ef4444',
+        line: isLight ? 'rgba(51,65,85,0.35)' : 'rgba(148,163,184,0.35)'
+      };
+    }
+
+    let palette = getThemeColors();
+    window.addEventListener('themechange', () => { palette = getThemeColors(); });
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    canvas.addEventListener('pointerdown', e => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => dragging = false);
+    window.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      rotY += (e.clientX - lastX) * 0.008;
+      rotX = Math.max(-0.6, Math.min(0.8, rotX + (e.clientY - lastY) * 0.008));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+
+    function setMode(m) {
+      mode = m;
+      const activeCls = 'px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer bg-[var(--primary)] text-[var(--primary-foreground)]';
+      const idleCls = 'px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer bg-[var(--card)] text-[var(--muted-foreground)] border border-[var(--border)]';
+      btnMode2.className = m === 'treino2' ? activeCls : idleCls;
+      btnMode3.className = m === 'treino3' ? activeCls : idleCls;
+      updateText();
+    }
+
+    btnMode2.onclick = () => setMode('treino2');
+    btnMode3.onclick = () => setMode('treino3');
+    btnExamToggle.onclick = () => {
+      examHasNodule = !examHasNodule;
+      btnExamToggle.textContent = examHasNodule ? 'Exame: Com Nódulo' : 'Exame: Pulmão Saudável';
+      updateText();
+    };
+
+    function updateText() {
+      if (mode === 'treino2') {
+        hudTop.textContent = 'TREINO 02 • 1 Sorteio (85% Treino / 15% Val) • 1 Modelo YOLOv8s';
+        hudBottom.textContent = examHasNodule
+          ? 'Saída: 1 modelo decide -> Nódulo (mAP50: 72,0%)'
+          : 'Saída: 1 modelo decide -> 0 caixas (Saudável)';
+        caption.innerHTML = '<b>Antes (Treino 02):</b> Juntamos os <b>3 bancos</b> (LIDC-IDRI + IQ-OTH + Chest CT), fizemos <b>1 sorteio por paciente</b> (743 treino / 132 prova) e treinamos <b>1 único modelo YOLOv8s</b>.';
+      } else {
+        hudTop.textContent = `TREINO 03 • 5-Fold Cross-Validation (Fold ativo: ${activeFold + 1}/5) • Votação Ensemble`;
+        hudBottom.textContent = examHasNodule
+          ? 'Votação: 4/5 modelos concordam -> ✅ NÓDULO CONFIRMADO'
+          : 'Votação: 1/5 alarme falso -> 🛡️ DESCARTADO (Saudável)';
+        caption.innerHTML = '<b>Depois (Nova Técnica do Filipe):</b> Os mesmos 3 bancos viram <b>5 grupos (Folds)</b>. Cada grupo vira a <b>Prova (laranja)</b> uma vez, gerando <b>5 modelos YOLOv8s</b>. No exame novo, os 5 votam — só vale se ≥ 3 concordarem!';
+      }
+    }
+    updateText();
+
+    // Minimal 3D Projection Math (Orbit Camera)
+    function project(x, y, z, w, h) {
+      const cy = Math.cos(rotY), sy = Math.sin(rotY);
+      const cx = Math.cos(rotX), sx = Math.sin(rotX);
+      const x1 = x * cy - z * sy;
+      const z1 = x * sy + z * cy;
+      const y2 = y * cx - z1 * sx;
+      const z2 = y * sx + z1 * cx;
+      const dist = 620;
+      const scale = dist / (dist + z2);
+      return { x: w / 2 + x1 * scale, y: h / 2 + y2 * scale, z: z2, s: scale };
+    }
+
+    function drawBox3D(cx, cy, cz, sx, sy, sz, color, label, w, h, alpha = 0.88) {
+      const hx = sx / 2, hy = sy / 2, hz = sz / 2;
+      const verts = [
+        [-hx,-hy,-hz],[hx,-hy,-hz],[hx,hy,-hz],[-hx,hy,-hz],
+        [-hx,-hy, hz],[hx,-hy, hz],[hx,hy, hz],[-hx,hy, hz]
+      ].map(([vx, vy, vz]) => project(cx + vx, cy + vy, cz + vz, w, h));
+
+      const faces = [
+        { idx: [0,1,2,3], shade: 0.72 },
+        { idx: [4,5,6,7], shade: 1.0 },
+        { idx: [0,1,5,4], shade: 1.15 },
+        { idx: [2,3,7,6], shade: 0.6 },
+        { idx: [0,3,7,4], shade: 0.85 },
+        { idx: [1,2,6,5], shade: 0.9 }
+      ];
+
+      faces.sort((a, b) => {
+        const za = a.idx.reduce((acc, i) => acc + verts[i].z, 0) / 4;
+        const zb = b.idx.reduce((acc, i) => acc + verts[i].z, 0) / 4;
+        return zb - za;
+      });
+
+      return {
+        z: verts.reduce((acc, v) => acc + v.z, 0) / 8,
+        draw: () => {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          for (const f of faces) {
+            ctx.beginPath();
+            ctx.moveTo(verts[f.idx[0]].x, verts[f.idx[0]].y);
+            for (let k = 1; k < 4; k++) ctx.lineTo(verts[f.idx[k]].x, verts[f.idx[k]].y);
+            ctx.closePath();
+            ctx.fillStyle = shadeColor(color, f.shade);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+          }
+          if (label) {
+            const topCenter = project(cx, cy - hy - 14, cz, w, h);
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = palette.text;
+            ctx.font = 'bold 11px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, topCenter.x, topCenter.y);
+          }
+          ctx.restore();
+        }
+      };
+    }
+
+    function shadeColor(hex, factor) {
+      const n = parseInt(hex.slice(1), 16);
+      const r = Math.min(255, Math.floor(((n >> 16) & 255) * factor));
+      const g = Math.min(255, Math.floor(((n >> 8) & 255) * factor));
+      const b = Math.min(255, Math.floor((n & 255) * factor));
+      return `rgb(${r},${g},${b})`;
+    }
+
+    function drawFlowParticle(p1, p2, phase, color, w, h) {
+      const u = (phase % 1 + 1) % 1;
+      const x = p1[0] + (p2[0] - p1[0]) * u;
+      const y = p1[1] + (p2[1] - p1[1]) * u;
+      const z = p1[2] + (p2[2] - p1[2]) * u;
+      const pr = project(x, y, z, w, h);
+      return {
+        z: pr.z,
+        draw: () => {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, Math.max(2, 3.8 * pr.s), 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 8;
+          ctx.fill();
+          ctx.restore();
+        }
+      };
+    }
+
+    function drawLine3D(p1, p2, w, h, color) {
+      const a = project(p1[0], p1[1], p1[2], w, h);
+      const b = project(p2[0], p2[1], p2[2], w, h);
+      ctx.save();
+      ctx.strokeStyle = color || palette.line;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function render() {
+      t += 0.016;
+      foldTimer += 0.016;
+      if (mode === 'treino3' && foldTimer > 2.2) {
+        foldTimer = 0;
+        activeFold = (activeFold + 1) % 5;
+        updateText();
+      }
+      if (!dragging) rotY += Math.sin(t * 0.25) * 0.0005;
+
+      const rect = canvas.getBoundingClientRect();
+      const w = rect.width, h = rect.height;
+
+      ctx.fillStyle = palette.bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle 3D floor grid
+      for (let gx = -240; gx <= 240; gx += 60) {
+        drawLine3D([gx, 95, -120], [gx, 95, 120], w, h, palette.grid);
+      }
+      for (let gz = -120; gz <= 120; gz += 60) {
+        drawLine3D([-240, 95, gz], [240, 95, gz], w, h, palette.grid);
+      }
+
+      const drawables = [];
+
+      // LEFT STAGE: 3 DATASETS
+      const d1 = [-210, -45, 0], d2 = [-210, 10, 0], d3 = [-210, 58, 0];
+      drawables.push(drawBox3D(d1[0], d1[1], d1[2], 62, 34, 34, palette.lidc, 'LIDC (15.3k)', w, h));
+      drawables.push(drawBox3D(d2[0], d2[1], d2[2], 54, 24, 28, palette.normal, 'IQ-OTH (416)', w, h));
+      drawables.push(drawBox3D(d3[0], d3[1], d3[2], 54, 24, 28, palette.normal, 'Chest CT (215)', w, h));
+
+      const outPos = [215, 5, 0];
+
+      if (mode === 'treino2') {
+        // MIDDLE-LEFT: 1 Split (85% Train / 15% Val)
+        const trPos = [-70, -22, 0], vaPos = [-70, 42, 0];
+        drawLine3D(d1, trPos, w, h); drawLine3D(d2, trPos, w, h); drawLine3D(d3, vaPos, w, h);
+        drawables.push(drawBox3D(trPos[0], trPos[1], trPos[2], 68, 44, 40, palette.lidc, 'Treino 85%', w, h));
+        drawables.push(drawBox3D(vaPos[0], vaPos[1], vaPos[2], 56, 26, 36, palette.val, 'Prova 15%', w, h));
+
+        // MIDDLE-RIGHT: 1 Single YOLOv8s model
+        const yoloPos = [75, 5, 0];
+        drawLine3D(trPos, yoloPos, w, h); drawLine3D(vaPos, yoloPos, w, h);
+        drawables.push(drawBox3D(yoloPos[0], yoloPos[1], yoloPos[2], 66, 66, 52, palette.yolo, '1x YOLOv8s', w, h));
+
+        // RIGHT: Output
+        drawLine3D(yoloPos, outPos, w, h);
+        const outColor = examHasNodule ? palette.confirm : palette.lidc;
+        const outLabel = examHasNodule ? 'Caixa Nódulo' : '0 Caixas (Sadio)';
+        drawables.push(drawBox3D(outPos[0], outPos[1], outPos[2], 54, 54, 16, outColor, outLabel, w, h));
+
+        // Animated Particles
+        for (let k = 0; k < 3; k++) {
+          drawables.push(drawFlowParticle(d1, trPos, t * 0.6 + k * 0.33, palette.lidc, w, h));
+          drawables.push(drawFlowParticle(d2, trPos, t * 0.6 + k * 0.33, palette.normal, w, h));
+          drawables.push(drawFlowParticle(trPos, yoloPos, t * 0.7 + k * 0.33, palette.yolo, w, h));
+          drawables.push(drawFlowParticle(yoloPos, outPos, t * 0.8 + k * 0.33, outColor, w, h));
+        }
+      } else {
+        // TREINO 03: 5-Fold Cross Validation + 5 Models Voting
+        const foldYs = [-68, -34, 0, 34, 68];
+        const votes = examHasNodule ? [true, true, true, false, true] : [false, true, false, false, false];
+
+        for (let f = 0; f < 5; f++) {
+          const isVal = (f === activeFold);
+          const fPos = [-75, foldYs[f], 0];
+          const mPos = [70, foldYs[f], 0];
+          const fColor = isVal ? palette.val : palette.lidc;
+          const mColor = votes[f] ? palette.confirm : palette.yolo;
+
+          drawLine3D(d1, fPos, w, h);
+          drawLine3D(fPos, mPos, w, h);
+          drawLine3D(mPos, outPos, w, h);
+
+          drawables.push(drawBox3D(fPos[0], fPos[1], fPos[2], 54, 22, 28, fColor, isVal ? `F${f+1} PROVA` : `F${f+1}`, w, h));
+          drawables.push(drawBox3D(mPos[0], mPos[1], mPos[2], 52, 22, 28, mColor, `YOLO #${f+1} ${votes[f] ? '✓' : '✕'}`, w, h));
+
+          drawables.push(drawFlowParticle(fPos, mPos, t * 0.8 + f * 0.2, fColor, w, h));
+          drawables.push(drawFlowParticle(mPos, outPos, t * 0.9 + f * 0.2, votes[f] ? palette.confirm : palette.muted, w, h));
+        }
+
+        const finalColor = examHasNodule ? palette.confirm : palette.normal;
+        const finalLabel = examHasNodule ? '4/5 Confirmado!' : '1/5 Descartado';
+        drawables.push(drawBox3D(outPos[0], outPos[1], outPos[2], 58, 58, 22, finalColor, finalLabel, w, h));
+      }
+
+      // Painter's algorithm sort (back to front)
+      drawables.sort((a, b) => b.z - a.z);
+      for (const item of drawables) item.draw();
+
+      requestAnimationFrame(render);
+    }
+
+    render();
+  </script>
+</body>
+</html>

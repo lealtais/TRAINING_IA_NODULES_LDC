@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Animação 3D (Three.js) — Treino 02 vs. Treino 03 (5-Fold + Votação)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: #070d19; color: #e2e8f0; overflow: hidden; }
+    #ui {
+      position: fixed; top: 16px; left: 16px; right: 16px; z-index: 10;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      pointer-events: none;
+    }
+    .panel {
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.25);
+      backdrop-filter: blur(8px); border-radius: 10px; padding: 10px 14px; pointer-events: auto;
+    }
+    button {
+      background: #1e293b; color: #cbd5e1; border: 1px solid #334155;
+      padding: 8px 14px; border-radius: 7px; font-size: 13px; font-weight: 600; cursor: pointer;
+      transition: all 0.2s;
+    }
+    button.active { background: #2563eb; color: #fff; border-color: #60a5fa; }
+    button:hover { filter: brightness(1.15); }
+    #footer {
+      position: fixed; bottom: 16px; left: 16px; right: 16px; z-index: 10;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      pointer-events: none;
+    }
+    .badge { font-size: 13px; line-height: 1.45; }
+    .legend { display: flex; gap: 12px; font-size: 12px; color: #94a3b8; margin-top: 6px; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div class="panel" style="display:flex; gap:8px; align-items:center;">
+      <button id="btn2" class="active">Treino 02 (Atual: 3 Bancos + 1 Sorteio)</button>
+      <button id="btn3">Treino 03 (Novo: 5-Fold + Votação)</button>
+      <button id="btnExam">Exame: Com Nódulo</button>
+    </div>
+    <div class="panel" style="font-size:12px; color:#94a3b8;">
+      Arraste com o mouse para girar a cena 3D • Scroll para zoom
+    </div>
+  </div>
+
+  <div id="footer">
+    <div class="panel badge" id="descBox"></div>
+    <div class="panel badge" id="statusBox" style="font-weight:700; color:#34d399;"></div>
+  </div>
+
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+  <script>
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070d19);
+    scene.fog = new THREE.FogExp2(0x070d19, 0.025);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    let camTheta = 0.25, camPhi = 1.28, camRadius = 20;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    // Lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    const dirLight = new THREE.DirectionalLight(0x93c5fd, 1.4);
+    dirLight.position.set(10, 15, 12);
+    scene.add(dirLight);
+    const pointLight = new THREE.PointLight(0x8b5cf6, 1.2, 40);
+    pointLight.position.set(0, 6, 6);
+    scene.add(pointLight);
+
+    // Floor Grid
+    const grid = new THREE.GridHelper(32, 32, 0x1e3a8a, 0x111c33);
+    grid.position.y = -4.2;
+    scene.add(grid);
+
+    // Dynamic Group
+    const stageGroup = new THREE.Group();
+    scene.add(stageGroup);
+
+    let mode = 'treino2';
+    let examHasNodule = true;
+    let activeFold = 0;
+    let foldClock = 0;
+    let flowMeshes = [];
+    let foldBoxes = [];
+
+    function makeLabelSprite(text, color = '#e2e8f0') {
+      const c = document.createElement('canvas');
+      c.width = 320; c.height = 64;
+      const g = c.getContext('2d');
+      g.font = 'bold 24px Segoe UI, sans-serif';
+      g.fillStyle = color;
+      g.textAlign = 'center';
+      g.fillText(text, 160, 40);
+      const tex = new THREE.CanvasTexture(c);
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+      const sp = new THREE.Sprite(mat);
+      sp.scale.set(3.8, 0.76, 1);
+      return sp;
+    }
+
+    function addBlock(x, y, z, w, h, d, hex, labelText) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshStandardMaterial({
+        color: hex, roughness: 0.35, metalness: 0.25, emissive: hex, emissiveIntensity: 0.18
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      stageGroup.add(mesh);
+
+      if (labelText) {
+        const sp = makeLabelSprite(labelText);
+        sp.position.set(x, y + h / 2 + 0.55, z);
+        stageGroup.add(sp);
+      }
+      return mesh;
+    }
+
+    function addConnection(p1, p2, color) {
+      const pts = [new THREE.Vector3(...p1), new THREE.Vector3(...p2)];
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.4 });
+      stageGroup.add(new THREE.Line(geo, mat));
+
+      const pGeo = new THREE.SphereGeometry(0.16, 12, 12);
+      const pMat = new THREE.MeshBasicMaterial({ color });
+      const sphere = new THREE.Mesh(pGeo, pMat);
+      stageGroup.add(sphere);
+      flowMeshes.push({ mesh: sphere, start: pts[0], end: pts[1], offset: Math.random() });
+    }
+
+    function clearStage() {
+      while (stageGroup.children.length > 0) stageGroup.remove(stageGroup.children[0]);
+      flowMeshes = [];
+      foldBoxes = [];
+    }
+
+    function buildScene() {
+      clearStage();
+
+      // Left: 3 Datasets
+      const d1 = [-7.5, 2.0, 0], d2 = [-7.5, -0.3, 0], d3 = [-7.5, -2.3, 0];
+      addBlock(...d1, 2.2, 1.3, 1.4, 0x3b82f6, 'LIDC-IDRI (15.3k)');
+      addBlock(...d2, 1.9, 0.9, 1.2, 0x10b981, 'IQ-OTH (416)');
+      addBlock(...d3, 1.9, 0.9, 1.2, 0x10b981, 'Chest CT (215)');
+
+      const outPos = [7.6, 0, 0];
+
+      if (mode === 'treino2') {
+        const tr = [-2.5, 1.1, 0], va = [-2.5, -1.7, 0];
+        addBlock(...tr, 2.4, 1.6, 1.6, 0x2563eb, 'Treino 85% (743 pac.)');
+        addBlock(...va, 2.0, 1.0, 1.4, 0xf59e0b, 'Prova 15% (132 pac.)');
+
+        const yolo = [2.6, 0, 0];
+        addBlock(...yolo, 2.4, 2.4, 2.0, 0x8b5cf6, '1x YOLOv8s (best.pt)');
+
+        const outColor = examHasNodule ? 0x22c55e : 0x38bdf8;
+        addBlock(...outPos, 2.0, 2.0, 0.5, outColor, examHasNodule ? 'Nódulo Detectado' : '0 Caixas (Saudável)');
+
+        addConnection(d1, tr, 0x3b82f6);
+        addConnection(d2, tr, 0x10b981);
+        addConnection(d3, va, 0x10b981);
+        addConnection(tr, yolo, 0x60a5fa);
+        addConnection(va, yolo, 0xf59e0b);
+        addConnection(yolo, outPos, outColor);
+      } else {
+        const ys = [2.8, 1.4, 0.0, -1.4, -2.8];
+        const votes = examHasNodule ? [true, true, true, false, true] : [false, true, false, false, false];
+
+        for (let f = 0; f < 5; f++) {
+          const isVal = (f === activeFold);
+          const fPos = [-2.6, ys[f], 0];
+          const mPos = [2.6, ys[f], 0];
+          const fCol = isVal ? 0xf59e0b : 0x3b82f6;
+          const mCol = votes[f] ? 0x22c55e : 0x6366f1;
+
+          const fb = addBlock(...fPos, 2.0, 0.85, 1.2, fCol, isVal ? `Fold ${f+1} (PROVA)` : `Fold ${f+1} (Treino)`);
+          foldBoxes.push(fb);
+          addBlock(...mPos, 2.0, 0.85, 1.2, mCol, `YOLO #${f+1} ${votes[f] ? '✓' : '✕'}`);
+
+          addConnection(d1, fPos, 0x3b82f6);
+          addConnection(fPos, mPos, fCol);
+          addConnection(mPos, outPos, votes[f] ? 0x22c55e : 0x64748b);
+        }
+
+        const finalCol = examHasNodule ? 0x22c55e : 0x10b981;
+        addBlock(...outPos, 2.2, 2.2, 0.7, finalCol, examHasNodule ? '4/5 Votos: CONFIRMADO' : '1/5 Voto: DESCARTADO');
+      }
+
+      updateHUD();
+    }
+
+    function updateHUD() {
+      const desc = document.getElementById('descBox');
+      const status = document.getElementById('statusBox');
+      if (mode === 'treino2') {
+        desc.innerHTML = '<b>TREINO 02 (Como fizemos antes):</b> 3 bancos → 1 sorteio por paciente (85% / 15%) → <b>1 único modelo YOLOv8s</b>.' +
+          '<div class="legend"><span><i class="dot" style="background:#3b82f6"></i>LIDC-IDRI</span><span><i class="dot" style="background:#10b981"></i>Saudáveis</span><span><i class="dot" style="background:#f59e0b"></i>Prova (Val)</span><span><i class="dot" style="background:#8b5cf6"></i>YOLOv8s</span></div>';
+        status.textContent = examHasNodule ? 'Resultado: 1 modelo decide (mAP@50: 72,0%)' : 'Resultado: 0 caixas (Pulmão Saudável)';
+      } else {
+        desc.innerHTML = `<b>TREINO 03 (Nova técnica do Filipe — Fold ativo ${activeFold+1}/5):</b> 5 blocos giram na Prova (laranja) → gera <b>5 modelos</b> que votam juntos no exame final!` +
+          '<div class="legend"><span><i class="dot" style="background:#f59e0b"></i>Fold na Prova (20%)</span><span><i class="dot" style="background:#3b82f6"></i>4 Folds no Treino (80%)</span><span><i class="dot" style="background:#22c55e"></i>Voto Positivo</span></div>';
+        status.textContent = examHasNodule ? 'Votação: 4/5 concordam → ✅ NÓDULO CONFIRMADO' : 'Votação: 1/5 alarme falso → 🛡️ DESCARTADO';
+      }
+    }
+
+    // Orbit Drag + Zoom
+    let dragging = false, px = 0, py = 0;
+    renderer.domElement.addEventListener('pointerdown', e => { dragging = true; px = e.clientX; py = e.clientY; });
+    window.addEventListener('pointerup', () => dragging = false);
+    window.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      camTheta -= (e.clientX - px) * 0.006;
+      camPhi = Math.max(0.4, Math.min(2.4, camPhi - (e.clientY - py) * 0.006));
+      px = e.clientX; py = e.clientY;
+    });
+    window.addEventListener('wheel', e => {
+      camRadius = Math.max(10, Math.min(34, camRadius + e.deltaY * 0.01));
+    });
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Buttons
+    const btn2 = document.getElementById('btn2');
+    const btn3 = document.getElementById('btn3');
+    const btnExam = document.getElementById('btnExam');
+    btn2.onclick = () => { mode = 'treino2'; btn2.classList.add('active'); btn3.classList.remove('active'); buildScene(); };
+    btn3.onclick = () => { mode = 'treino3'; btn3.classList.add('active'); btn2.classList.remove('active'); buildScene(); };
+    btnExam.onclick = () => {
+      examHasNodule = !examHasNodule;
+      btnExam.textContent = examHasNodule ? 'Exame: Com Nódulo' : 'Exame: Pulmão Saudável';
+      buildScene();
+    };
+
+    buildScene();
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = clock.getDelta();
+      const elapsed = clock.getElapsedTime();
+
+      if (mode === 'treino3') {
+        foldClock += dt;
+        if (foldClock > 2.5) {
+          foldClock = 0;
+          activeFold = (activeFold + 1) % 5;
+          buildScene();
+        }
+      }
+
+      for (const fm of flowMeshes) {
+        const u = (elapsed * 0.55 + fm.offset) % 1;
+        fm.mesh.position.lerpVectors(fm.start, fm.end, u);
+      }
+
+      if (!dragging) camTheta += Math.sin(elapsed * 0.3) * 0.0008;
+      camera.position.set(
+        camRadius * Math.sin(camPhi) * Math.sin(camTheta),
+        camRadius * Math.cos(camPhi),
+        camRadius * Math.sin(camPhi) * Math.cos(camTheta)
+      );
+      camera.lookAt(0, 0, 0);
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
